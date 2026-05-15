@@ -43,12 +43,13 @@ public class JwtUtil {
                 .getBody();
     }
 
-    // Se adjunta el ROL y el AREA dentro del Token
-    public String generateToken(String username, String rol, String area, String codigo) {
+    public String generateToken(String username, String rol, String cia, String tip, String mae, String centro) {
         Map<String, Object> claims = new HashMap<>();
         claims.put("rol", rol);
-        claims.put("area", area);
-        claims.put("codigo", codigo);
+        claims.put("co_cia", cia);
+        claims.put("co_tip_maestro", tip);
+        claims.put("co_maestro", mae);
+        claims.put("co_centro_costo", centro);
         return createToken(claims, username);
     }
 
@@ -73,5 +74,17 @@ public class JwtUtil {
 
     public String extractRol(String token) {
         return extractClaim(token, claims -> claims.get("rol", String.class));
+    }
+
+    public String extractCia(String token) {
+        return extractClaim(token, claims -> claims.get("co_cia", String.class));
+    }
+
+    public String extractTip(String token) {
+        return extractClaim(token, claims -> claims.get("co_tip_maestro", String.class));
+    }
+
+    public String extractMae(String token) {
+        return extractClaim(token, claims -> claims.get("co_maestro", String.class));
     }
 }

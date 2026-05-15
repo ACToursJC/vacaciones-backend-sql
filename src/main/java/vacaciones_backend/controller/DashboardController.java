@@ -12,8 +12,11 @@ public class DashboardController {
 
     @Autowired private VacacionService vacacionService;
 
-    @GetMapping("/{codigo}")
-    public DashboardDTO getDashboard(@PathVariable String codigo) {
-        return vacacionService.obtenerResumenDashboard(codigo);
+    @GetMapping("/resumen")
+    public DashboardDTO getDashboard(
+            @RequestParam String cia,
+            @RequestParam String tip,
+            @RequestParam String mae) {
+        return vacacionService.obtenerResumenDashboard(cia, tip, mae);
     }
 }

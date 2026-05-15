@@ -6,7 +6,10 @@ import lombok.Data;
 @Data
 @AllArgsConstructor
 public class EmpleadoResumenDTO {
-    private String codigo;
+    private String coCia;
+    private String coTipMaestro;
+    private String coMaestro;
+    private String coRuc;
     private String nombreCompleto;
     private String area;
     private Double diasAprobados;

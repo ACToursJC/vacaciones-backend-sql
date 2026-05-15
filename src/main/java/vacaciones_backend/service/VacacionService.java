@@ -2,13 +2,15 @@ package vacaciones_backend.service;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import vacaciones_backend.entity.*;
 import vacaciones_backend.repository.*;
 import vacaciones_backend.dto.DashboardDTO;
-
+import vacaciones_backend.dto.EmpleadoResumenDTO;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 public class VacacionService {
@@ -16,105 +18,112 @@ public class VacacionService {
     @Autowired private VacacionRepository vacacionRepo;
     @Autowired private BlackoutRepository blackoutRepo;
     @Autowired private NotificacionRepository notiRepo;
-    @Autowired private PersonalRepository personalRepo;
-    @Autowired private AreaRepository areaRepo;
-    @Autowired private UsuarioRepository usuarioRepository;
-
-    // 1. INYECTAR EL SERVICIO DE NOTIFICACIÓN PUSH
+    @Autowired private MaestroRepository maestroRepo;
+    @Autowired private ConfiguracionAreaRepository configRepo;
     @Autowired private NotificationService pushService;
 
+    @Transactional
     public String solicitarVacacion(Vacacion solicitud) {
-        Personal empleadoCompleto = personalRepo.findById(solicitud.getPersonal().getCODIGO())
-                .orElseThrow(() -> new RuntimeException("Empleado no encontrado"));
+        Maestro empleado = solicitud.getMaestro();
+        String centro = empleado.getCoCentroCosto();
 
-        solicitud.setPersonal(empleadoCompleto);
-        Area area = empleadoCompleto.getArea();
+        // --- VALIDACIÓN 1: BLACKOUT  ---
+        List<Object[]> resultadoBlackout = blackoutRepo.validarBlackoutSP(
+                empleado.getCoCia(), centro, solicitud.getFecha_inicio(), solicitud.getFecha_fin());
 
-        List<Blackout> blackouts = blackoutRepo.findOverlappingBlackouts(
-                area.getCo_cia(), area.getCo_area(),
-                solicitud.getFecha_inicio(), solicitud.getFecha_fin()
+        if (!resultadoBlackout.isEmpty()) {
+            // El SP devolvió filas, significa que hay un bloqueo
+            return "BLOQUEO: La fecha seleccionada coincide con una restricción de área.";
+        }
+
+        // --- VALIDACIÓN 2: SOLAPAMIENTO ---
+        List<Object[]> resultadoCruce = vacacionRepo.validarSolapamientoSP(
+                empleado.getCoCia(), centro, solicitud.getFecha_inicio(), solicitud.getFecha_fin());
+
+        if (!resultadoCruce.isEmpty()) {
+            // El SP devuelve: [conteo, limite]
+            int actuales = ((Number) resultadoCruce.get(0)[0]).intValue();
+            int limite = ((Number) resultadoCruce.get(0)[1]).intValue();
+
+            if (actuales >= limite) {
+                return "ÁREA LLENA: Ya hay " + actuales + " personas fuera. El límite es " + limite + ".";
+            }
+        }
+
+        vacacionRepo.registrarSolicitudSP(
+                empleado.getCoCia(), empleado.getCoTipMaestro(), empleado.getCoMaestro(),
+                solicitud.getFecha_inicio(), solicitud.getFecha_fin(), solicitud.getDias()
         );
 
-        if (!blackouts.isEmpty()) {
-            return "BLOQUEO: Las fechas coinciden con un periodo de Blackout: " + blackouts.get(0).getMotivo();
-        }
-
-        long cruces = vacacionRepo.countApprovedInDates(
-                area.getCo_cia(), area.getCo_area(),
-                solicitud.getFecha_inicio(), solicitud.getFecha_fin()
-        );
-
-        if (cruces >= 2) {
-            return "ÁREA LLENA: Ya hay " + cruces + " personas de su área en esas fechas. Intente otra fecha.";
-        }
-
-        solicitud.setEstado("PENDIENTE");
-        vacacionRepo.save(solicitud);
-
-        // 2. NUEVO: Crear una notificación real para TODOS los administradores
-        // Buscamos a los usuarios con rol ADMIN
-        List<Usuario> admins = usuarioRepository.findByRol("ADMIN");
-        for (Usuario admin : admins) {
-            Notificacion n = new Notificacion();
-            n.setPersonal(admin.getPersonal()); // La notificación es para el admin
-            n.setTitulo("Nueva Solicitud");
-            // Guardamos el código del empleado en el mensaje o un campo nuevo para el link
-            n.setMensaje(solicitud.getPersonal().getCODIGO() + ":" + solicitud.getPersonal().getNOMBRE() + " ha solicitado vacaciones.");
-            n.setLeido(false);
-            notiRepo.save(n);
-        }
-
-        pushService.notifyAdmins("NUEVA_SOLICITUD");
         return "OK";
     }
 
+    @Transactional
     public void responderSolicitud(Integer id, String estado, String adminUser, String obs) {
         Vacacion v = vacacionRepo.findById(id).orElseThrow();
-        v.setEstado(estado);
-        v.setAprobado_por(adminUser);
-        v.setObservacion(obs);
-        vacacionRepo.save(v);
 
+        if ("APROBADO".equals(estado)) {
+            vacacionRepo.aprobarVacacionSP(id, adminUser);
+        } else {
+            vacacionRepo.rechazarVacacionSP(id, adminUser, obs);
+        }
+
+        // Notificación física
         Notificacion n = new Notificacion();
-        n.setPersonal(v.getPersonal());
-        n.setTitulo("Solicitud de Vacaciones " + estado);
-        n.setMensaje("Tu solicitud del " + v.getFecha_inicio() + " ha sido " + estado + ". Observación: " + obs);
+        n.setMaestro(v.getMaestro());
+        n.setTitulo("Vacaciones " + estado);
+        n.setMensaje("Tu solicitud ha sido " + estado);
+        n.setLeido(false);
         notiRepo.save(n);
 
-        // 3. DISPARAR NOTIFICACIÓN AL EMPLEADO ESPECÍFICO (Para que se entere del cambio)
-        pushService.notifyUser(v.getPersonal().getCODIGO(), "SOLICITUD_PROCESADA");
+        // Notificación PUSH
+        pushService.notifyUser(
+                v.getMaestro().getCoCia(),
+                v.getMaestro().getCoTipMaestro(),
+                v.getMaestro().getCoMaestro(),
+                "SOLICITUD_PROCESADA"
+        );
     }
 
-    public DashboardDTO obtenerResumenDashboard(String codigo) {
-        Personal p = personalRepo.findById(codigo).orElseThrow();
+    public DashboardDTO obtenerResumenDashboard(String cia, String tip, String mae) {
+        MaestroId id = new MaestroId(cia, tip, mae);
+        Maestro p = maestroRepo.findById(id).orElseThrow();
+
         DashboardDTO dto = new DashboardDTO();
-        dto.setNombreEmpleado(p.getNOMBRE() + " " + p.getAPELLIDO_P());
-        dto.setAreaNombre(p.getArea().getDe_area());
-        Float diasGanados = p.getDIAS_VACAC() != null ? p.getDIAS_VACAC() : 0f;
+        dto.setNombreEmpleado(p.getNombre() + " " + p.getApellido());
+        dto.setAreaNombre(p.getCoCentroCosto());
 
-        List<Vacacion> listaVacaciones = vacacionRepo.findByPersonal_CODIGO(codigo);
-        double diasUsados = listaVacaciones.stream()
-                .filter(v -> "APROBADO".equals(v.getEstado()))
-                .mapToDouble(Vacacion::getDias)
-                .sum();
+        List<Vacacion> lista = vacacionRepo.findByMaestroCoCiaAndMaestroCoTipMaestroAndMaestroCoMaestro(cia, tip, mae);
+        double usados = lista.stream().filter(v -> "APROBADO".equals(v.getEstado())).mapToDouble(Vacacion::getDias).sum();
 
-        dto.setDiasDisponibles(diasGanados - (float)diasUsados);
-        dto.setBlackoutsArea(blackoutRepo.findByArea(p.getArea().getCo_cia(), p.getArea().getCo_area()));
+        dto.setDiasDisponibles((float)((p.getNu_dias_vacac() != null ? p.getNu_dias_vacac() : 0) - usados));
+        dto.setBlackoutsArea(blackoutRepo.findByCoCiaAndCoCentroCosto(cia, p.getCoCentroCosto()));
+
         return dto;
     }
 
+    public List<EmpleadoResumenDTO> getResumenSolicitudesGlobal() {
+        return maestroRepo.findAll().stream().map(m -> {
+            List<Vacacion> h = vacacionRepo.findByMaestroCoCiaAndMaestroCoTipMaestroAndMaestroCoMaestro(
+                    m.getCoCia(), m.getCoTipMaestro(), m.getCoMaestro());
+
+            double apr = h.stream().filter(v -> "APROBADO".equals(v.getEstado())).mapToDouble(Vacacion::getDias).sum();
+            long pen = h.stream().filter(v -> "PENDIENTE".equals(v.getEstado())).count();
+            float der = m.getNu_dias_vacac() != null ? m.getNu_dias_vacac() : 0f;
+
+            return new EmpleadoResumenDTO(
+                    m.getCoCia(), m.getCoTipMaestro(), m.getCoMaestro(),
+                    m.getCoRuc(), m.getNombre() + " " + m.getApellido(),
+                    m.getCoCentroCosto(), apr, (double)(der - apr), pen
+            );
+        }).collect(Collectors.toList());
+    }
+
     public void eliminarSolicitud(Integer id) {
-        Vacacion v = vacacionRepo.findById(id)
-                .orElseThrow(() -> new RuntimeException("Solicitud no encontrada"));
-
+        Vacacion v = vacacionRepo.findById(id).orElseThrow();
         if ("PENDIENTE".equals(v.getEstado())) {
-            String codigoEmpleado = v.getPersonal().getCODIGO();
             vacacionRepo.delete(v);
-
-            // 4. AVISAR A ADMINS QUE UNA SOLICITUD PENDIENTE FUE BORRADA
             pushService.notifyAdmins("SOLICITUD_ELIMINADA");
-        } else {
-            throw new RuntimeException("No se puede eliminar una solicitud ya procesada");
         }
     }
 }

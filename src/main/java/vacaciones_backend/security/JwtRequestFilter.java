@@ -41,22 +41,19 @@ public class JwtRequestFilter extends OncePerRequestFilter {
             }
         }
 
+        // En JwtRequestFilter.java, modifica el método doFilterInternal
         if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             if (jwtUtil.validateToken(jwt, username)) {
-                // Rol
-                String rol = jwtUtil.extractClaim(jwt, claims -> claims.get("rol", String.class));
-                rol = (rol != null) ? rol.trim() : "";
 
-                System.out.println("DEBUG: Cargando en SecurityContext -> ROLE_" + rol);
+                String rol = jwtUtil.extractRol(jwt);
 
-                // Se crea el rol con prefijo ROLE_
-                SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + rol);
+                SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + rol.trim());
 
-                UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(
+                UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                         username, null, Collections.singletonList(authority));
 
-                authenticationToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                SecurityContextHolder.getContext().setAuthentication(authenticationToken);
+                authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(authToken);
             }
         }
         chain.doFilter(request, response);

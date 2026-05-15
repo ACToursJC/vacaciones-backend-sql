@@ -2,43 +2,41 @@ package vacaciones_backend.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class NotificationService {
-    // Guardamos los suscriptores activos (DNI -> Emitter)
+    // La llave del mapa será "cia-tip-mae" para ser única
     private final Map<String, SseEmitter> emitters = new ConcurrentHashMap<>();
 
-    public SseEmitter subscribe(String codigo) {
-        SseEmitter emitter = new SseEmitter(Long.MAX_VALUE); // Conexión permanente
-        this.emitters.put(codigo, emitter);
+    public SseEmitter subscribe(String cia, String tip, String mae) {
+        String key = cia + "-" + tip + "-" + mae;
+        SseEmitter emitter = new SseEmitter(Long.MAX_VALUE);
 
-        emitter.onCompletion(() -> this.emitters.remove(codigo));
-        emitter.onTimeout(() -> this.emitters.remove(codigo));
+        this.emitters.put(key, emitter);
+        emitter.onCompletion(() -> this.emitters.remove(key));
+        emitter.onTimeout(() -> this.emitters.remove(key));
 
         return emitter;
     }
 
-    public void notifyUser(String codigo, Object message) {
-        if (emitters.containsKey(codigo)) {
+    public void notifyUser(String cia, String tip, String mae, Object message) {
+        String key = cia + "-" + tip + "-" + mae;
+        if (emitters.containsKey(key)) {
             try {
-                // Es vital enviar el evento como un objeto SseEmitter.event()
-                emitters.get(codigo).send(SseEmitter.event().data(message));
-            } catch (IOException e) {
-                emitters.remove(codigo);
+                emitters.get(key).send(SseEmitter.event().data(message));
+            } catch (Exception e) {
+                emitters.remove(key);
             }
         }
     }
 
     public void notifyAdmins(Object message) {
-        emitters.forEach((codigo, emitter) -> {
+        emitters.values().forEach(emitter -> {
             try {
                 emitter.send(SseEmitter.event().data(message));
-            } catch (IOException e) {
-                emitters.remove(codigo);
-            }
+            } catch (Exception e) {}
         });
     }
 }

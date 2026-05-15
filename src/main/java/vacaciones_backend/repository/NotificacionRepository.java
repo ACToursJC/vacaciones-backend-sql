@@ -7,6 +7,7 @@ import java.util.List;
 
 @Repository
 public interface NotificacionRepository extends JpaRepository<Notificacion, Integer> {
-    // Notificaciones no leídas
-    List<Notificacion> findByPersonal_CODIGOAndLeidoFalse(String codigo);
+    List<Notificacion> findByMaestro_CoCiaAndMaestro_CoTipMaestroAndMaestro_CoMaestroAndLeidoFalse(
+            String coCia, String coTipMaestro, String coMaestro
+    );
 }

@@ -13,21 +13,28 @@ public class NotificacionController {
 
     @Autowired private NotificacionRepository notiRepo;
 
-    @GetMapping("/{codigo}")
-    public List<Notificacion> getNotificaciones(@PathVariable String codigo) {
-        return notiRepo.findByPersonal_CODIGOAndLeidoFalse(codigo);
+    @GetMapping("/pendientes")
+    public List<Notificacion> getNotificaciones(
+            @RequestParam String cia,
+            @RequestParam String tip,
+            @RequestParam String mae) {
+        return notiRepo.findByMaestro_CoCiaAndMaestro_CoTipMaestroAndMaestro_CoMaestroAndLeidoFalse(cia, tip, mae);
     }
 
     @PostMapping("/leer/{id}")
     public void marcarLeida(@PathVariable Integer id) {
-        Notificacion n = notiRepo.findById(id).orElseThrow();
+        Notificacion n = notiRepo.findById(id)
+                .orElseThrow(() -> new RuntimeException("Notificación no encontrada"));
         n.setLeido(true);
         notiRepo.save(n);
     }
 
-    @PostMapping("/notificaciones/leer-todas/{codigo}")
-    public void marcarTodasLeidas(@PathVariable String codigo) {
-        List<Notificacion> notas = notiRepo.findByPersonal_CODIGOAndLeidoFalse(codigo);
+    @PostMapping("/leer-todas")
+    public void marcarTodasLeidas(
+            @RequestParam String cia,
+            @RequestParam String tip,
+            @RequestParam String mae) {
+        List<Notificacion> notas = notiRepo.findByMaestro_CoCiaAndMaestro_CoTipMaestroAndMaestro_CoMaestroAndLeidoFalse(cia, tip, mae);
         notas.forEach(n -> n.setLeido(true));
         notiRepo.saveAll(notas);
     }

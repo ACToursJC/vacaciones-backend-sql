@@ -14,9 +14,11 @@ public class SseController {
     @Autowired
     private NotificationService notificationService;
 
-    // Este es el túnel que Angular dejará abierto
-    @GetMapping(value = "/subscribe/{codigo}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter subscribe(@PathVariable String codigo) {
-        return notificationService.subscribe(codigo);
+    @GetMapping(value = "/subscribe", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter subscribe(
+            @RequestParam String cia,
+            @RequestParam String tip,
+            @RequestParam String mae) {
+        return notificationService.subscribe(cia, tip, mae);
     }
 }

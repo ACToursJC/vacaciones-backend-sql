@@ -6,15 +6,19 @@ import java.time.LocalDateTime;
 
 @Data
 @Entity
-@Table(name = "NOTIFICACIONES")
+@Table(name = "VAC_NOTIFICACIONES")
 public class Notificacion {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer id_notificacion;
 
     @ManyToOne
-    @JoinColumn(name = "codigo_personal")
-    private Personal personal;
+    @JoinColumns({
+            @JoinColumn(name = "co_cia", referencedColumnName = "co_cia"),
+            @JoinColumn(name = "co_tip_maestro", referencedColumnName = "co_tip_maestro"),
+            @JoinColumn(name = "co_maestro", referencedColumnName = "co_maestro")
+    })
+    private Maestro maestro;
 
     private String titulo;
     private String mensaje;
