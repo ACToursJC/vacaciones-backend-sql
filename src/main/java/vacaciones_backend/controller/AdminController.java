@@ -1,6 +1,7 @@
 package vacaciones_backend.controller;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import vacaciones_backend.entity.*;
@@ -9,8 +10,7 @@ import vacaciones_backend.service.VacacionService;
 import vacaciones_backend.dto.EmpleadoResumenDTO;
 
 import java.time.LocalDate;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @RestController
@@ -25,76 +25,103 @@ public class AdminController {
     @Autowired private MaestroRepository maestroRepo;
     @Autowired private NotificacionRepository notiRepo;
 
-    // 1. Listar personal (MAESTRO)
+    /**
+     * 1. Listar personal con cálculos detallados (Para PersonalComponent y Dashboard Admin)
+     * Combina datos del Maestro con cálculos de días aprobados y disponibles en tiempo real.
+     */
     @GetMapping("/personal-vacaciones")
-    public List<Maestro> listarPersonalVacaciones() {
-        return maestroRepo.findAll();
+    public List<Map<String, Object>> listarPersonalVacaciones() {
+        return maestroRepo.findAll().stream().map(m -> {
+            Map<String, Object> map = new HashMap<>();
+
+            // Campos de identidad
+            map.put("coCia", m.getCoCia());
+            map.put("coTipMaestro", m.getCoTipMaestro());
+            map.put("coMaestro", m.getCoMaestro());
+
+            // Campos de información
+            map.put("nombre", m.getNombre());
+            map.put("apellido", m.getApellido());
+            map.put("nombreCompleto", (m.getNombre() + " " + m.getApellido()).trim());
+            map.put("coRuc", m.getCoRuc());
+            map.put("coCentroCosto", m.getCoCentroCosto());
+            map.put("feIngreso", m.getFe_ingreso());
+
+            // Cálculos de días (Historial)
+            List<Vacacion> solicitudes = vacacionRepo.findByMaestroCoCiaAndMaestroCoTipMaestroAndMaestroCoMaestro(
+                    m.getCoCia(), m.getCoTipMaestro(), m.getCoMaestro());
+
+            double aprobados = solicitudes.stream()
+                    .filter(v -> "APROBADO".equals(v.getEstado()))
+                    .mapToDouble(v -> v.getDias() != null ? v.getDias() : 0.0)
+                    .sum();
+
+            float totalBase = m.getNu_dias_vacac() != null ? m.getNu_dias_vacac() : 0f;
+
+            map.put("diasAprobados", aprobados);
+            map.put("diasDisponibles", (double)(totalBase - aprobados));
+
+            return map;
+        }).collect(Collectors.toList());
     }
 
-    // 2. Agregar días
-    @PostMapping("/agregar-dias")
-    public ResponseEntity<?> agregarDias(
+    /**
+     * 2. Actualizar saldo manual (Lógica de negocio del backend 1)
+     * No solo suma, sino que establece cuántos días LIBRES debe tener el usuario.
+     */
+    @PostMapping("/actualizar-saldo")
+    public ResponseEntity<?> actualizarSaldo(
             @RequestParam String cia,
             @RequestParam String tip,
             @RequestParam String mae,
-            @RequestParam Float diasAAgregar) {
-
-        // Usamos los nombres de variables actualizados en MaestroId
-        MaestroId id = new MaestroId(cia, tip, mae);
-        Maestro m = maestroRepo.findById(id)
-                .orElseThrow(() -> new RuntimeException("Empleado no encontrado"));
-
-        float actual = m.getNu_dias_vacac() != null ? m.getNu_dias_vacac() : 0f;
-
-        if (actual + diasAAgregar > 30) {
-            return ResponseEntity.badRequest().body("La suma no puede exceder los 30 días totales");
+            @RequestParam Float diasDisponiblesDeseados) {
+        try {
+            vacacionService.actualizarSaldoManual(cia, tip, mae, diasDisponiblesDeseados);
+            return ResponseEntity.ok().body("{\"message\": \"Saldo actualizado y notificación enviada\"}");
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(e.getMessage());
         }
-
-        m.setNu_dias_vacac(actual + diasAAgregar);
-        maestroRepo.save(m);
-
-        return ResponseEntity.ok().build();
     }
 
-    // 3. Marcar notificaciones como leídas
-    @PostMapping("/notificaciones/leer-todas")
-    public ResponseEntity<?> marcarTodasLeidas(
-            @RequestParam String cia,
-            @RequestParam String tip,
-            @RequestParam String mae) {
-
-        // Nombre del método actualizado en el Repositorio
-        List<Notificacion> notas = notiRepo.findByMaestro_CoCiaAndMaestro_CoTipMaestroAndMaestro_CoMaestroAndLeidoFalse(cia, tip, mae);
-        notas.forEach(n -> n.setLeido(true));
-        notiRepo.saveAll(notas);
-        return ResponseEntity.ok().build();
+    /**
+     * 3. Listado de personal por Centro de Costo (Área)
+     */
+    @GetMapping("/personal-por-area/{coCentroCosto}")
+    public List<Maestro> listarPorArea(@PathVariable String coCentroCosto) {
+        return maestroRepo.findAll().stream()
+                .filter(m -> coCentroCosto.equals(m.getCoCentroCosto()))
+                .collect(Collectors.toList());
     }
 
+    /**
+     * 4. Gestión de Blackouts (Restricciones)
+     */
     @GetMapping("/blackouts")
-    public List<Blackout> listarTodos() {
+    public List<Blackout> listarBlackouts() {
         return blackoutRepo.findAll();
     }
 
-    @GetMapping("/areas")
-    public List<CentroCosto> listarAreas() {
-        return centroCostoRepo.findAll();
-    }
-
-    // 4. Crear Blackout
     @PostMapping("/blackout")
-    public Blackout crearBlackout(@RequestBody Map<String, Object> payload) {
-        Blackout b = new Blackout();
-        Map<String, String> areaData = (Map<String, String>) payload.get("area");
+    public ResponseEntity<?> crearBlackout(@RequestBody Map<String, Object> payload) {
+        try {
+            Blackout b = new Blackout();
+            // Soporta el objeto anidado 'area' que suele enviar el frontend
+            Map<String, String> areaData = (Map<String, String>) payload.get("area");
 
-        // Usamos los setters
-        b.setCoCia(areaData.get("co_cia"));
-        b.setCoCentroCosto(areaData.get("co_area"));
-        b.setFecha_inicio(LocalDate.parse(payload.get("fecha_inicio").toString()));
-        b.setFecha_fin(LocalDate.parse(payload.get("fecha_fin").toString()));
-        b.setMotivo(payload.get("motivo").toString());
-        b.setActivo(true);
+            b.setCoCia(areaData.get("co_cia"));
+            b.setCoCentroCosto(areaData.get("co_centro_costo") != null ?
+                    areaData.get("co_centro_costo") : areaData.get("co_area"));
 
-        return blackoutRepo.save(b);
+            b.setFecha_inicio(LocalDate.parse(payload.get("fecha_inicio").toString()));
+            b.setFecha_fin(LocalDate.parse(payload.get("fecha_fin").toString()));
+            b.setMotivo(payload.get("motivo").toString());
+            b.setActivo(true);
+
+            blackoutRepo.save(b);
+            return ResponseEntity.ok().build();
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body("Error: " + e.getMessage());
+        }
     }
 
     @DeleteMapping("/blackout/{id}")
@@ -102,10 +129,20 @@ public class AdminController {
         blackoutRepo.deleteById(id);
     }
 
+    /**
+     * 5. Gestión de Solicitudes (Filtros de estado)
+     */
     @GetMapping("/solicitudes-pendientes")
     public List<Vacacion> listarPendientes() {
         return vacacionRepo.findAll().stream()
                 .filter(v -> "PENDIENTE".equals(v.getEstado()))
+                .collect(Collectors.toList());
+    }
+
+    @GetMapping("/solicitudes-revision")
+    public List<Vacacion> listarRevision() {
+        return vacacionRepo.findAll().stream()
+                .filter(v -> "REVISIÓN".equals(v.getEstado()))
                 .collect(Collectors.toList());
     }
 
@@ -117,40 +154,29 @@ public class AdminController {
         vacacionService.responderSolicitud(id, estado, adminUser, observacion);
     }
 
-    // 5. Resumen detallado
+    /**
+     * 6. Resumen de Solicitudes (DTO para reportes)
+     */
     @GetMapping("/resumen-solicitudes")
     public List<EmpleadoResumenDTO> getResumenSolicitudes() {
-        return maestroRepo.findAll().stream().map(m -> {
+        return vacacionService.getResumenSolicitudesGlobal();
+    }
 
-            // Llamada al método del repositorio actualizado
-            List<Vacacion> historial = vacacionRepo.findByMaestroCoCiaAndMaestroCoTipMaestroAndMaestroCoMaestro(
-                    m.getCoCia(), m.getCoTipMaestro(), m.getCoMaestro());
+    /**
+     * 7. Utilidades de Áreas y Notificaciones
+     */
+    @GetMapping("/areas")
+    public List<CentroCosto> listarAreas() {
+        return centroCostoRepo.findAll();
+    }
 
-            double aprobados = historial.stream()
-                    .filter(v -> "APROBADO".equals(v.getEstado()))
-                    .mapToDouble(Vacacion::getDias)
-                    .sum();
-
-            long pendientes = historial.stream()
-                    .filter(v -> "PENDIENTE".equals(v.getEstado()))
-                    .count();
-
-            float totalDerecho = m.getNu_dias_vacac() != null ? m.getNu_dias_vacac() : 0f;
-            double disponibles = (double) (totalDerecho - aprobados);
-
-            // Enviamos los 9 argumentos requeridos por el DTO
-            return new EmpleadoResumenDTO(
-                    m.getCoCia(),
-                    m.getCoTipMaestro(),
-                    m.getCoMaestro(),
-                    m.getCoRuc(),
-                    m.getNombre() + " " + m.getApellido(),
-                    m.getCoCentroCosto(),
-                    aprobados,
-                    disponibles,
-                    pendientes
-            );
-        }).collect(Collectors.toList());
+    @PostMapping("/notificaciones/leer-todas")
+    public ResponseEntity<?> marcarTodasLeidas(
+            @RequestParam String cia, @RequestParam String tip, @RequestParam String mae) {
+        List<Notificacion> notas = notiRepo.findByMaestro_CoCiaAndMaestro_CoTipMaestroAndMaestro_CoMaestroAndLeidoFalse(cia, tip, mae);
+        notas.forEach(n -> n.setLeido(true));
+        notiRepo.saveAll(notas);
+        return ResponseEntity.ok().build();
     }
 
     @GetMapping("/actividad-personal")

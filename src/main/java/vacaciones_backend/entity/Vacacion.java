@@ -29,4 +29,7 @@ public class Vacacion {
     private LocalDateTime fecha_aprobacion;
     private String aprobado_por;
     private String observacion;
+
+    @Column(name = "fg_excepcion")
+    private Boolean fgExcepcion = false;
 }
