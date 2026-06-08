@@ -6,7 +6,6 @@ import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-
 import java.security.Key;
 import java.util.Date;
 import java.util.HashMap;
@@ -50,13 +49,9 @@ public class JwtUtil {
         claims.put("co_tip_maestro", tip);
         claims.put("co_maestro", mae);
         claims.put("co_centro_costo", centro);
-        return createToken(claims, username);
-    }
-
-    private String createToken(Map<String, Object> claims, String subject) {
         return Jwts.builder()
                 .setClaims(claims)
-                .setSubject(subject)
+                .setSubject(username)
                 .setIssuedAt(new Date(System.currentTimeMillis()))
                 .setExpiration(new Date(System.currentTimeMillis() + expiration))
                 .signWith(getSigningKey(), SignatureAlgorithm.HS256)
@@ -80,11 +75,7 @@ public class JwtUtil {
         return extractClaim(token, claims -> claims.get("co_cia", String.class));
     }
 
-    public String extractTip(String token) {
-        return extractClaim(token, claims -> claims.get("co_tip_maestro", String.class));
-    }
-
-    public String extractMae(String token) {
-        return extractClaim(token, claims -> claims.get("co_maestro", String.class));
+    public String extractCentroCosto(String token) {
+        return extractClaim(token, claims -> claims.get("co_centro_costo", String.class));
     }
 }

@@ -7,6 +7,8 @@ import vacaciones_backend.entity.*;
 import vacaciones_backend.repository.*;
 import vacaciones_backend.dto.DashboardDTO;
 import vacaciones_backend.dto.EmpleadoResumenDTO;
+import java.util.Optional;
+import vacaciones_backend.entity.SaldoVacacion;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -17,9 +19,10 @@ import java.util.stream.Collectors;
 public class VacacionService {
 
     @Autowired private VacacionRepository vacacionRepo;
+    @Autowired private SaldoVacacionRepository saldoRepo;
+    @Autowired private MaestroRepository maestroRepo;
     @Autowired private BlackoutRepository blackoutRepo;
     @Autowired private NotificacionRepository notiRepo;
-    @Autowired private MaestroRepository maestroRepo;
     @Autowired private ConfiguracionAreaRepository configRepo;
     @Autowired private NotificationService pushService;
 
@@ -95,38 +98,22 @@ public class VacacionService {
         return "OK";
     }
 
-    /**
-     * Actualización manual de saldo siguiendo la regla de negocio:
-     * Nuevo Total = Días Disponibles Deseados + Días ya aprobados
-     */
     @Transactional
-    public void actualizarSaldoManual(String cia, String tip, String mae, Float diasDisponiblesDeseados) {
-        MaestroId id = new MaestroId(cia, tip, mae);
-        Maestro empleado = maestroRepo.findById(id)
-                .orElseThrow(() -> new RuntimeException("No se encontró el maestro"));
+    public void actualizarSaldoManual(String cia, String tip, String mae, Integer anio, Float nuevosDiasTotales) {
+        SaldoVacacion saldo = saldoRepo.findByCoCiaAndCoTipMaestroAndCoMaestroAndPeriodo(cia, tip, mae, anio)
+                .orElse(new SaldoVacacion());
 
-        // 1. Calculamos los días que ya tiene aprobados en el sistema
-        List<Vacacion> solicitudes = vacacionRepo.findByMaestroCoCiaAndMaestroCoTipMaestroAndMaestroCoMaestro(cia, tip, mae);
-        double aprobados = solicitudes.stream()
-                .filter(v -> "APROBADO".equals(v.getEstado()))
-                .mapToDouble(v -> v.getDias() != null ? v.getDias() : 0.0)
-                .sum();
+        saldo.setCoCia(cia);
+        saldo.setCoTipMaestro(tip);
+        saldo.setCoMaestro(mae);
+        saldo.setPeriodo(anio);
+        saldo.setDiasTotales(nuevosDiasTotales);
 
-        // 2. Ajustamos el saldo total (nu_dias_vacac)
-        float nuevoSaldoTotal = diasDisponiblesDeseados + (float)aprobados;
-        empleado.setNu_dias_vacac(nuevoSaldoTotal);
-        maestroRepo.save(empleado);
+        if(saldo.getDiasConsumidos() == null) {
+            saldo.setDiasConsumidos(0f);
+        }
 
-        // 3. Generar notificación en tabla para el usuario
-        Notificacion n = new Notificacion();
-        n.setMaestro(empleado);
-        n.setTitulo("Ajuste de Vacaciones");
-        n.setMensaje("Se han actualizado tus días disponibles a: " + diasDisponiblesDeseados.intValue());
-        n.setFecha(LocalDateTime.now());
-        n.setLeido(false);
-        notiRepo.save(n);
-
-        // 4. Notificación en tiempo real (SSE)
+        saldoRepo.save(saldo);
         pushService.notifyUser(cia, tip, mae, "REFRESH");
     }
 
@@ -162,23 +149,22 @@ public class VacacionService {
 
     public DashboardDTO obtenerResumenDashboard(String cia, String tip, String mae) {
         MaestroId id = new MaestroId(cia, tip, mae);
-        Maestro p = maestroRepo.findById(id).orElseThrow();
+        Maestro m = maestroRepo.findById(id).orElseThrow();
 
         DashboardDTO dto = new DashboardDTO();
-        dto.setNombreEmpleado(p.getNombre() + " " + p.getApellido());
-        dto.setAreaNombre(p.getCoCentroCosto());
+        dto.setNombreEmpleado(m.getNombre() + " " + m.getApellido());
+        dto.setAreaNombre(m.getCoCentroCosto());
 
-        List<Vacacion> lista = vacacionRepo.findByMaestroCoCiaAndMaestroCoTipMaestroAndMaestroCoMaestro(cia, tip, mae);
-        double usados = lista.stream()
-                .filter(v -> "APROBADO".equals(v.getEstado()))
-                .mapToDouble(v -> v.getDias() != null ? v.getDias() : 0.0)
-                .sum();
+        // Sumar disponibilidad de todos los periodos (Vacaciones atrasadas + actual)
+        List<SaldoVacacion> saldos = saldoRepo.findByCoCiaAndCoTipMaestroAndCoMaestro(cia, tip, mae);
 
-        float totalDerecho = p.getNu_dias_vacac() != null ? p.getNu_dias_vacac() : 0f;
-        dto.setDiasDisponibles(totalDerecho - (float)usados);
+        float totalDisponible = 0;
+        for (SaldoVacacion s : saldos) {
+            totalDisponible += (s.getDiasTotales() - s.getDiasConsumidos());
+        }
 
-        dto.setBlackoutsArea(blackoutRepo.findByCoCiaAndCoCentroCosto(cia, p.getCoCentroCosto()));
-
+        dto.setDiasDisponibles(totalDisponible);
+        dto.setBlackoutsArea(blackoutRepo.findByCoCiaAndCoCentroCosto(cia, m.getCoCentroCosto()));
         return dto;
     }
 
